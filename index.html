@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DompetKita - Keuangan Keluarga</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #131218;
+      color: #F4F4F6;
+      margin: 0;
+      padding: 0;
+    }
+    .light-mode {
+      background-color: #F4F7F6;
+      color: #1C1C1E;
+    }
+    @media print {
+      body {
+        background: #ffffff !important;
+        color: #111827 !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      #rekening-koran-print-area {
+        position: static !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: none !important;
+        box-shadow: none !important;
+        background: #ffffff !important;
+        color: #111827 !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo } = React;
+
+    // Fallback ikon sederhana berbasis emoji/SVG agar tidak error saat build
+    const Icon = ({ emoji, className = "" }) => <span className={className}>{emoji}</span>;
+    const ShieldCheck = ({ className = "w-5 h-5" }) => <span className={className}>🛡️</span>;
+    const Sun = ({ className = "w-4 h-4" }) => <span className={className}>☀️</span>;
+    const Moon = ({ className = "w-4 h-4" }) => <span className={className}>🌙</span>;
+
+    const DEFAULT_MEMBERS = [
+      { id: 'Papa', nama: 'Account 1', ikon: '👨' },
+      { id: 'Buna', nama: 'Account 2', ikon: '👩' }
+    ];
+
+    const DEFAULT_WALLETS = [
+      { id: 'saqu_papa', nama: 'Bank Saqu : Account 1', pemilik: 'Papa', tipe: 'Bank' },
+      { id: 'bca_papa', nama: 'Bank BCA : Account 1', pemilik: 'Papa', tipe: 'Bank' },
+      { id: 'tunai_papa', nama: 'Tunai : Account 1', pemilik: 'Papa', tipe: 'Tunai' },
+      { id: 'saqu_buna', nama: 'Bank Saqu : Account 2', pemilik: 'Buna', tipe: 'Bank' },
+      { id: 'bca_buna', nama: 'Bank BCA : Account 2', pemilik: 'Buna', tipe: 'Bank' },
+      { id: 'tunai_buna', nama: 'Tunai : Account 2', pemilik: 'Buna', tipe: 'Tunai' }
+    ];
+
+    const DEFAULT_EXPENSE_CATS = [
+      { id: 'dapur', nama: 'Belanja Harian & Makan', ikon: '🛒' },
+      { id: 'tagihan', nama: 'Tagihan & Utilitas', ikon: '⚡' },
+      { id: 'cicilan', nama: 'Cicilan / KPR / Kontrakan', ikon: '🏠' },
+      { id: 'hutang', nama: 'Hutang', ikon: '💳' },
+      { id: 'orang_tua', nama: 'Orang Tua', ikon: '👴' },
+      { id: 'kuliah', nama: 'Kuliah', ikon: '🎓' },
+      { id: 'kesehatan', nama: 'Kesehatan & Obat', ikon: '💊' },
+      { id: 'hiburan', nama: 'Hiburan / Liburan / Fashion', ikon: '🛍️' }
+    ];
+
+    const DEFAULT_INCOME_CATS = [
+      { id: 'gaji', nama: 'Gaji Bulanan', ikon: '💼' },
+      { id: 'bonus', nama: 'Bonus / THR', ikon: '🎁' },
+      { id: 'usaha', nama: 'Hasil Usaha', ikon: '🏪' }
+    ];
+
+    const formatRupiah = (angka) => {
+      const n = Number(angka) || 0;
+      const abs = Math.abs(n).toLocaleString('id-ID');
+      return n < 0 ? `-Rp ${abs}` : `Rp ${abs}`;
+    };
+
+    function LoginPinScreen({ allMembers, accountPins, initialSelectedRole, onSavePin, onUnlock }) {
+      const [selectedRoleId, setSelectedRoleId] = useState(initialSelectedRole || allMembers[0]?.id || 'Papa');
+      const [pinInput, setPinInput] = useState('');
+      const [confirmPinInput, setConfirmPinInput] = useState('');
+      const [errorMsg, setErrorMsg] = useState('');
+      const [submitting, setSubmitting] = useState(false);
+
+      // State Lupa PIN (Khusus Account 1 / Papa)
+      const [isForgotPinMode, setIsForgotPinMode] = useState(false);
+      const [resetCodeInput, setResetCodeInput] = useState('');
+      const [newPinReset, setNewPinReset] = useState('');
+      const [confirmNewPinReset, setConfirmNewPinReset] = useState('');
+
+      const selectedMember = useMemo(
+        () => allMembers.find((m) => m.id === selectedRoleId) || allMembers[0],
+        [allMembers, selectedRoleId]
+      );
+
+      const savedPin = accountPins?.[selectedRoleId] || '';
+      const isSettingNewPin = !savedPin;
+      const isPrimarySelected = String(selectedRoleId) === 'Papa';
+
+      const handleSelectAccount = (roleId) => {
+        setSelectedRoleId(roleId);
+        setPinInput('');
+        setConfirmPinInput('');
+        setIsForgotPinMode(false);
+        setResetCodeInput('');
+        setNewPinReset('');
+        setConfirmNewPinReset('');
+        setErrorMsg('');
+      };
+
+      const handleSubmitForgotPin = (e) => {
+        e.preventDefault();
+        if (submitting) return;
+        if (resetCodeInput.trim() !== '12345') {
+          setErrorMsg('Kode verifikasi lupa PIN salah.');
+          return;
+        }
+        const cleanNewPin = newPinReset.replace(/\D/g, '');
+        const cleanConfirm = confirmNewPinReset.replace(/\D/g, '');
+        if (cleanNewPin.length < 4 || cleanNewPin.length > 6) {
+          setErrorMsg('PIN baru harus terdiri dari 4 hingga 6 digit angka.');
+          return;
+        }
+        if (cleanNewPin !== cleanConfirm) {
+          setErrorMsg('Konfirmasi PIN baru tidak sama.');
+          return;
+        }
+        setSubmitting(true);
+        onSavePin(selectedRoleId, cleanNewPin);
+        setSubmitting(false);
+        onUnlock(selectedRoleId);
+      };
+
+      const handleSubmitPin = (e) => {
+        e.preventDefault();
+        if (submitting) return;
+        const cleanPin = pinInput.replace(/\D/g, '');
+        if (cleanPin.length < 4 || cleanPin.length > 6) {
+          setErrorMsg('PIN harus terdiri dari 4 hingga 6 digit angka.');
+          return;
+        }
+        if (isSettingNewPin) {
+          const cleanConfirm = confirmPinInput.replace(/\D/g, '');
+          if (cleanPin !== cleanConfirm) {
+            setErrorMsg('Konfirmasi PIN tidak sama.');
+            return;
+          }
+          onSavePin(selectedRoleId, cleanPin);
+          onUnlock(selectedRoleId);
+        } else {
+          if (cleanPin !== String(savedPin)) {
+            setErrorMsg('PIN salah. Silakan coba lagi.');
+            return;
+          }
+          onUnlock(selectedRoleId);
+        }
+      };
+
+      return (
+        <div className="min-h-screen bg-[#131218] text-white flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#1C1B24] border border-[#2E2D38] rounded-3xl p-6 shadow-2xl space-y-5">
+            <div className="text-center">
+              <div className="w-12 h-12 rounded-2xl bg-[#B5F22B] text-[#131218] flex items-center justify-center text-2xl mx-auto mb-3 font-black">
+                💼
+              </div>
+              <h1 className="text-xl font-black">DompetKita</h1>
+              <p className="text-xs text-[#94939E] mt-1">Pilih account & masukkan PIN untuk masuk</p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {allMembers.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => handleSelectAccount(m.id)}
+                  className={`p-3 rounded-2xl border text-left transition-all ${
+                    selectedRoleId === m.id
+                      ? 'bg-[#26252F] border-[#B5F22B] text-white'
+                      : 'bg-[#131218] border-[#2E2D38] text-[#94939E]'
+                  }`}
+                >
+                  <span className="text-xl block mb-1">{m.ikon}</span>
+                  <span className="text-xs font-extrabold">{m.nama}</span>
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={isForgotPinMode ? handleSubmitForgotPin : handleSubmitPin} className="space-y-4">
+              <div className="p-3.5 rounded-2xl bg-[#131218] border border-[#2E2D38] flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-xl">{selectedMember?.ikon}</span>
+                  <div>
+                    <p className="text-xs font-extrabold text-white">{selectedMember?.nama}</p>
+                    <p className="text-[11px] text-[#94939E]">
+                      {isForgotPinMode
+                        ? 'Masukkan kode reset PIN untuk membuat PIN baru.'
+                        : isSettingNewPin
+                        ? 'Account ini belum memiliki PIN. Buat PIN 4–6 angka.'
+                        : 'Masukkan PIN 4–6 angka.'}
+                    </p>
+                  </div>
+                </div>
+                <ShieldCheck className="w-5 h-5 text-[#7CE8EA] shrink-0" />
+              </div>
+
+              {isForgotPinMode && isPrimarySelected ? (
+                <>
+                  <div>
+                    <label className="text-[11px] font-extrabold uppercase tracking-wider text-[#94939E] block mb-1.5">
+                      Kode Verifikasi Lupa PIN
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      placeholder="Masukkan kode verifikasi"
+                      value={resetCodeInput}
+                      onChange={(e) => { setResetCodeInput(e.target.value.replace(/\D/g, '')); setErrorMsg(''); }}
+                      className="w-full px-4 py-3 rounded-2xl bg-[#131218] border border-[#2E2D38] focus:border-[#B5F22B] text-center text-sm font-extrabold tracking-[0.25em] text-[#7CE8EA] placeholder:text-xs placeholder:tracking-normal outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-extrabold uppercase tracking-wider text-[#94939E] block mb-1.5">
+                      PIN Baru (4-6 Angka)
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      placeholder="Buat PIN baru"
+                      value={newPinReset}
+                      onChange={(e) => { setNewPinReset(e.target.value.replace(/\D/g, '')); setErrorMsg(''); }}
+                      className="w-full px-4 py-3 rounded-2xl bg-[#131218] border border-[#2E2D38] focus:border-[#B5F22B] text-center text-sm font-extrabold tracking-[0.25em] text-[#B5F22B] placeholder:text-xs placeholder:tracking-normal outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-extrabold uppercase tracking-wider text-[#94939E] block mb-1.5">
+                      Konfirmasi PIN Baru
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      placeholder="Ulangi PIN baru"
+                      value={confirmNewPinReset}
+                      onChange={(e) => { setConfirmNewPinReset(e.target.value.replace(/\D/g, '')); setErrorMsg(''); }}
+                      className="w-full px-4 py-3 rounded-2xl bg-[#131218] border border-[#2E2D38] focus:border-[#B5F22B] text-center text-sm font-extrabold tracking-[0.25em] text-white placeholder:text-xs placeholder:tracking-normal outline-none"
+                    />
+                  </div>
+
+                  {errorMsg && <p className="text-xs font-bold text-rose-400 text-center">{errorMsg}</p>}
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => { setIsForgotPinMode(false); setErrorMsg(''); }}
+                      className="px-4 py-3.5 rounded-full bg-[#26252F] text-[#94939E] hover:text-white text-xs font-extrabold"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 py-3.5 rounded-full bg-[#B5F22B] hover:bg-[#a6e619] text-[#131218] text-sm font-black shadow-lg"
+                    >
+                      Ganti PIN & Masuk
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label className="text-[11px] font-extrabold uppercase tracking-wider text-[#94939E] block mb-1.5">
+                      {isSettingNewPin ? 'Buat PIN Baru (4-6 Angka)' : 'Masukkan PIN'}
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      placeholder={isSettingNewPin ? 'Buat PIN (4-6 angka)' : 'Masukkan PIN'}
+                      value={pinInput}
+                      onChange={(e) => { setPinInput(e.target.value.replace(/\D/g, '')); setErrorMsg(''); }}
+                      className="w-full px-4 py-3 rounded-2xl bg-[#131218] border border-[#2E2D38] focus:border-[#B5F22B] text-center text-sm font-extrabold tracking-[0.25em] text-[#B5F22B] placeholder:text-xs placeholder:tracking-normal outline-none"
+                    />
+                  </div>
+
+                  {isSettingNewPin && (
+                    <div>
+                      <label className="text-[11px] font-extrabold uppercase tracking-wider text-[#94939E] block mb-1.5">
+                        Konfirmasi PIN Baru
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        placeholder="Ulangi PIN"
+                        value={confirmPinInput}
+                        onChange={(e) => { setConfirmPinInput(e.target.value.replace(/\D/g, '')); setErrorMsg(''); }}
+                        className="w-full px-4 py-3 rounded-2xl bg-[#131218] border border-[#2E2D38] focus:border-[#B5F22B] text-center text-sm font-extrabold tracking-[0.25em] text-white placeholder:text-xs placeholder:tracking-normal outline-none"
+                      />
+                    </div>
+                  )}
+
+                  {errorMsg && <p className="text-xs font-bold text-rose-400 text-center">{errorMsg}</p>}
+
+                  <button
+                    type="submit"
+                    className="w-full py-3.5 rounded-full bg-[#B5F22B] hover:bg-[#a6e619] text-[#131218] text-sm font-black shadow-lg"
+                  >
+                    {isSettingNewPin
+                      ? `Simpan PIN & Masuk ${selectedMember?.nama || ''}`
+                      : `Masuk ke ${selectedMember?.nama || ''}`}
+                  </button>
+
+                  {isPrimarySelected && !isSettingNewPin && (
+                    <div className="text-center pt-1">
+                      <button
+                        type="button"
+                        onClick={() => { setIsForgotPinMode(true); setErrorMsg(''); }}
+                        className="text-xs font-bold text-[#7CE8EA] hover:underline"
+                      >
+                        Lupa PIN?
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </form>
+          </div>
+        </div>
+      );
+    }
+
+    function App() {
+      const [members, setMembers] = useState(DEFAULT_MEMBERS);
+      const [accountPins, setAccountPins] = useState(() => {
+        try {
+          return JSON.parse(localStorage.getItem('dompetkita_pins') || '{}');
+        } catch {
+          return {};
+        }
+      });
+      const [activeRole, setActiveRole] = useState(() => localStorage.getItem('dompetkita_active_role') || 'Papa');
+      const [isUnlocked, setIsUnlocked] = useState(false);
+      const [colorMode, setColorMode] = useState('dark');
+      const [activeTab, setActiveTab] = useState('dashboard');
+      const [showTxModal, setShowTxModal] = useState(false);
+      const [showRekeningKoran, setShowRekeningKoran] = useState(false);
+      const [transactions, setTransactions] = useState(() => {
+        try {
+          const resetDone = localStorage.getItem('dompetkita_reset_v1');
+          if (!resetDone) {
+            localStorage.setItem('dompetkita_tx', '[]');
+            localStorage.setItem('dompetkita_reset_v1', '1');
+            return [];
+          }
+          return JSON.parse(localStorage.getItem('dompetkita_tx') || '[]');
+        } catch {
+          return [];
+        }
+      });
+
+      const handleSavePin = (roleId, pin) => {
+        const updated = { ...accountPins, [roleId]: pin };
+        setAccountPins(updated);
+        localStorage.setItem('dompetkita_pins', JSON.stringify(updated));
+      };
+
+      const handleUnlock = (roleId) => {
+        setActiveRole(roleId);
+        localStorage.setItem('dompetkita_active_role', roleId);
+        setIsUnlocked(true);
+      };
+
+      const handleAddTransaction = (newTx) => {
+        const updated = [newTx, ...transactions];
+        setTransactions(updated);
+        localStorage.setItem('dompetkita_tx', JSON.stringify(updated));
+        setShowTxModal(false);
+      };
+
+      const handleDeleteTx = (txId) => {
+        const updated = transactions.filter((t) => t.id !== txId);
+        setTransactions(updated);
+        localStorage.setItem('dompetkita_tx', JSON.stringify(updated));
+      };
+
+      const totalSaldo = useMemo(() => {
+        return transactions.reduce((sum, tx) => {
+          const nom = Number(tx.nominal) || 0;
+          if (tx.tipe === 'pemasukan') return sum + nom;
+          if (tx.tipe === 'pengeluaran') return sum - nom;
+          return sum;
+        }, 0);
+      }, [transactions]);
+
+      const activeMember = members.find((m) => m.id === activeRole) || members[0];
+
+      if (!isUnlocked) {
+        return (
+          <LoginPinScreen
+            allMembers={members}
+            accountPins={accountPins}
+            initialSelectedRole={activeRole}
+            onSavePin={handleSavePin}
+            onUnlock={handleUnlock}
+          />
+        );
+      }
+
+      return (
+        <div className={`min-h-screen pb-24 ${colorMode === 'light' ? 'light-mode' : 'bg-[#131218] text-white'}`}>
+          <header className="no-print sticky top-0 z-30 border-b border-[#2E2D38] bg-[#1C1B24]/95 backdrop-blur px-4 py-3">
+            <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-[#7CE8EA] text-[#131218] flex items-center justify-center font-black text-lg">
+                  💼
+                </div>
+                <div>
+                  <p className="text-[11px] text-[#94939E]">Hello, <strong className="text-white">{activeMember?.nama}!</strong></p>
+                  <h1 className="text-base font-black text-white leading-tight">DompetKita</h1>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setColorMode(colorMode === 'dark' ? 'light' : 'dark')}
+                  className="p-2 rounded-full bg-[#26252F] text-white text-xs"
+                  title="Ganti Mode Gelap/Terang"
+                >
+                  {colorMode === 'dark' ? '☀️' : '🌙'}
+                </button>
+                <button
+                  onClick={() => setIsUnlocked(false)}
+                  className="px-3 py-2 rounded-full bg-[#26252F] text-xs font-bold text-[#94939E] hover:text-white"
+                >
+                  Ganti Akun
+                </button>
+                <button
+                  onClick={() => setShowTxModal(true)}
+                  className="px-4 py-2 rounded-full bg-[#B5F22B] text-[#131218] text-xs font-black"
+                >
+                  + Catat Transaksi
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main className={`no-print max-w-5xl mx-auto px-4 pt-6 space-y-6`}>
+            <div className="rounded-3xl bg-[#B5F22B] text-[#131218] p-6 shadow-xl">
+              <p className="text-xs font-extrabold uppercase tracking-wider opacity-80">Total Saldo Dompet Keseluruhan</p>
+              <h2 className="text-3xl sm:text-4xl font-black mt-1">{formatRupiah(totalSaldo)}</h2>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  onClick={() => setShowRekeningKoran(true)}
+                  className="px-4 py-2 rounded-full bg-white/90 hover:bg-white text-[#131218] text-xs font-extrabold"
+                >
+                  📄 Rekening Koran (PDF)
+                </button>
+                <button
+                  onClick={() => setShowTxModal(true)}
+                  className="px-4 py-2 rounded-full bg-[#131218] text-white text-xs font-extrabold"
+                >
+                  + Catat Transaksi
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-[#1C1B24] border border-[#2E2D38] rounded-3xl p-5">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="font-extrabold text-white">Riwayat Transaksi</h3>
+                <span className="text-xs text-[#94939E]">{transactions.length} catatan</span>
+              </div>
+              {transactions.length === 0 ? (
+                <p className="text-xs text-[#94939E] text-center py-8">Belum ada transaksi. Klik <strong>+ Catat Transaksi</strong> untuk memulai.</p>
+              ) : (
+                <div className="divide-y divide-[#2E2D38]">
+                  {transactions.map((tx) => (
+                    <div key={tx.id} className="py-3.5 flex items-center justify-between gap-3">
+                      <div>
+                        <p className="font-extrabold text-sm text-white flex items-center flex-wrap gap-1.5">
+                          <span>{tx.kategoriNama}</span>
+                          {tx.tipe === 'pengeluaran' && tx.subKategori && (
+                            <span className={`text-[9px] font-extrabold px-2 py-0.5 rounded-full uppercase ${
+                              tx.subKategori === 'KEBUTUHAN'
+                                ? 'bg-[#7CE8EA]/20 text-[#7CE8EA] border border-[#7CE8EA]/30'
+                                : 'bg-[#6638D9]/30 text-[#C4B5FD] border border-[#6638D9]/40'
+                            }`}>
+                              {tx.subKategori}
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-[#94939E] mt-0.5">
+                          {tx.tanggal} • {tx.dompetNama} • Dicatat: <strong>{tx.dicatatOlehNama}</strong> {tx.catatan ? `• ${tx.catatan}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className={`font-extrabold text-sm ${tx.tipe === 'pemasukan' ? 'text-[#B5F22B]' : 'text-rose-400'}`}>
+                          {tx.tipe === 'pemasukan' ? '+' : '-'}{formatRupiah(tx.nominal)}
+                        </span>
+                        {tx.dicatatOlehPeran === activeRole && (
+                          <button
+                            onClick={() => handleDeleteTx(tx.id)}
+                            className="text-xs text-[#94939E] hover:text-rose-400"
+                            title="Hapus Transaksi"
+                          >
+                            🗑️
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </main>
+
+          {showTxModal && (
+            <ModalCatatTransaksi
+              activeRole={activeRole}
+              activeMemberName={activeMember?.nama || activeRole}
+              onClose={() => setShowTxModal(false)}
+              onSave={handleAddTransaction}
+            />
+          )}
+
+          {showRekeningKoran && (
+            <ModalRekeningKoran
+              transactions={transactions}
+              activeMemberName={activeMember?.nama || activeRole}
+              totalSaldo={totalSaldo}
+              onClose={() => setShowRekeningKoran(false)}
+            />
+          )}
+        </div>
+      );
+    }
+
+    function ModalRekeningKoran({ transactions, activeMemberName, totalSaldo, onClose }) {
+      const totalMasuk = useMemo(
+        () => transactions.filter((t) => t.tipe === 'pemasukan').reduce((s, t) => s + (Number(t.nominal) || 0), 0),
+        [transactions]
+      );
+      const totalKeluar = useMemo(
+        () => transactions.filter((t) => t.tipe === 'pengeluaran').reduce((s, t) => s + (Number(t.nominal) || 0), 0),
+        [transactions]
+      );
+
+      const handleDownloadPdf = () => {
+        window.print();
+      };
+
+      return (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto">
+          <div id="rekening-koran-print-area" className="w-full max-w-3xl bg-white text-slate-900 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
+              <div>
+                <h2 className="text-xl font-black text-slate-900">Rekening Koran — DompetKita</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Dicetak oleh: <strong>{activeMemberName}</strong> • Tanggal: {new Date().toLocaleDateString('id-ID')}
+                </p>
+              </div>
+              <div className="no-print flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  className="px-4 py-2 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold"
+                >
+                  ⬇️ Unduh PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
+                <p className="text-[11px] font-bold uppercase text-emerald-700">Total Pemasukan</p>
+                <p className="text-lg font-black text-emerald-900 mt-0.5">{formatRupiah(totalMasuk)}</p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200">
+                <p className="text-[11px] font-bold uppercase text-rose-700">Total Pengeluaran</p>
+                <p className="text-lg font-black text-rose-900 mt-0.5">{formatRupiah(totalKeluar)}</p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-slate-100 border border-slate-200">
+                <p className="text-[11px] font-bold uppercase text-slate-600">Saldo Akhir</p>
+                <p className="text-lg font-black text-slate-900 mt-0.5">{formatRupiah(totalSaldo)}</p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b-2 border-slate-200 text-slate-500 uppercase">
+                    <th className="py-2 pr-3">Tanggal</th>
+                    <th className="py-2 pr-3">Kategori / Keterangan</th>
+                    <th className="py-2 pr-3">Dompet</th>
+                    <th className="py-2 pr-3">Akun</th>
+                    <th className="py-2 text-right">Nominal</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {transactions.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-400">
+                        Belum ada data mutasi transaksi.
+                      </td>
+                    </tr>
+                  ) : (
+                    transactions.map((tx) => (
+                      <tr key={tx.id}>
+                        <td className="py-2.5 pr-3 whitespace-nowrap text-slate-600">{tx.tanggal}</td>
+                        <td className="py-2.5 pr-3">
+                          <span className="font-bold text-slate-900">{tx.kategoriNama}</span>
+                          {tx.tipe === 'pengeluaran' && tx.subKategori && (
+                            <span className="ml-1.5 text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 uppercase">
+                              {tx.subKategori}
+                            </span>
+                          )}
+                          {tx.catatan && <span className="block text-[11px] text-slate-500">{tx.catatan}</span>}
+                        </td>
+                        <td className="py-2.5 pr-3 text-slate-600">{tx.dompetNama}</td>
+                        <td className="py-2.5 pr-3 text-slate-600">{tx.dicatatOlehNama}</td>
+                        <td className={`py-2.5 text-right font-extrabold whitespace-nowrap ${
+                          tx.tipe === 'pemasukan' ? 'text-emerald-700' : 'text-rose-600'
+                        }`}>
+                          {tx.tipe === 'pemasukan' ? '+' : '-'}{formatRupiah(tx.nominal)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function ModalCatatTransaksi({ activeRole, activeMemberName, onClose, onSave }) {
+      const [tipe, setTipe] = useState('pengeluaran');
+      const [subKategori, setSubKategori] = useState('KEBUTUHAN');
+      const [nominal, setNominal] = useState('');
+      const [kategoriId, setKategoriId] = useState(DEFAULT_EXPENSE_CATS[0].id);
+      const ownWallets = DEFAULT_WALLETS.filter((w) => w.pemilik === activeRole);
+      const [dompetId, setDompetId] = useState(ownWallets[0]?.id || DEFAULT_WALLETS[0].id);
+      const [tanggal, setTanggal] = useState(() => new Date().toISOString().split('T')[0]);
+      const [catatan, setCatatan] = useState('');
+
+      const kategoriList = tipe === 'pengeluaran' ? DEFAULT_EXPENSE_CATS : DEFAULT_INCOME_CATS;
+
+      const handleSubmit = (e) => {
+        e.preventDefault();
+        const numNominal = Number(nominal.replace(/\D/g, ''));
+        if (!numNominal) return;
+        const katObj = kategoriList.find((k) => k.id === kategoriId);
+        const dompetObj = DEFAULT_WALLETS.find((w) => w.id === dompetId);
+
+        onSave({
+          id: String(Date.now()),
+          tipe,
+          kategoriId,
+          kategoriNama: katObj?.nama || 'Lainnya',
+          ...(tipe === 'pengeluaran' && { subKategori }),
+          nominal: numNominal,
+          dompetId,
+          dompetNama: dompetObj?.nama || '',
+          tanggal,
+          catatan: catatan.trim(),
+          dicatatOlehNama: activeMemberName,
+          dicatatOlehPeran: activeRole,
+          createdAt: Date.now()
+        });
+      };
+
+      return (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#1C1B24] border border-[#2E2D38] rounded-3xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-black text-white text-lg">Catat Transaksi ({activeMemberName})</h3>
+              <button onClick={onClose} className="text-[#94939E] hover:text-white text-lg">✕</button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="grid grid-cols-2 gap-1 p-1 bg-[#131218] rounded-full border border-[#2E2D38]">
+                <button
+                  type="button"
+                  onClick={() => { setTipe('pengeluaran'); setKategoriId(DEFAULT_EXPENSE_CATS[0].id); }}
+                  className={`py-2 text-xs font-extrabold rounded-full ${tipe === 'pengeluaran' ? 'bg-[#B5F22B] text-[#131218]' : 'text-[#94939E]'}`}
+                >
+                  Pengeluaran
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setTipe('pemasukan'); setKategoriId(DEFAULT_INCOME_CATS[0].id); }}
+                  className={`py-2 text-xs font-extrabold rounded-full ${tipe === 'pemasukan' ? 'bg-[#B5F22B] text-[#131218]' : 'text-[#94939E]'}`}
+                >
+                  Pemasukan
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-extrabold uppercase tracking-wider text-[#94939E] mb-1.5">
+                  NOMINAL (RP)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  placeholder="0"
+                  value={nominal ? Number(nominal.replace(/\D/g, '')).toLocaleString('id-ID') : ''}
+                  onChange={(e) => setNominal(e.target.value)}
+                  className="w-full px-4 py-3 rounded-2xl bg-[#131218] border border-[#2E2D38] focus:border-[#B5F22B] text-lg font-black text-white outline-none"
+                />
+              </div>
+
+              {tipe === 'pengeluaran' && (
+                <div>
+                  <label className="block text-[10px] font-extrabold uppercase tracking-wider text-[#94939E] mb-1.5">
+                    KATEGORI UTAMA PENGELUARAN
+                  </label>
+                  <div className="grid grid-cols-2 gap-2 p-1 bg-[#131218] rounded-full border border-[#2E2D38]">
+                    {['KEBUTUHAN', 'KEINGINAN'].map((sub) => (
+                      <button
+                        key={sub}
+                        type="button"
+                        onClick={() => setSubKategori(sub)}
+                        className={`py-2 text-xs font-extrabold rounded-full transition-all ${
+                          subKategori === sub
+                            ? sub === 'KEBUTUHAN'
+                              ? 'bg-[#7CE8EA] text-[#131218] shadow-sm'
+                              : 'bg-[#6638D9] text-white shadow-sm'
+                            : 'text-[#94939E] hover:text-white'
+                        }`}
+                      >
+                        {sub === 'KEBUTUHAN' ? '✅ KEBUTUHAN' : '✨ KEINGINAN'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[10px] font-extrabold uppercase tracking-wider text-[#94939E] mb-1.5">
+                  KATEGORI
+                </label>
+                <select
+                  value={kategoriId}
+                  onChange={(e) => setKategoriId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-2xl bg-[#131218] border border-[#2E2D38] text-sm font-bold text-white outline-none"
+                >
+                  {kategoriList.map((k) => (
+                    <option key={k.id} value={k.id}>{k.ikon} {k.nama}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-extrabold uppercase tracking-wider text-[#94939E] mb-1.5">
+                  DOMPET ({activeMemberName})
+                </label>
+                <select
+                  value={dompetId}
+                  onChange={(e) => setDompetId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-2xl bg-[#131218] border border-[#2E2D38] text-sm font-bold text-white outline-none"
+                >
+                  {ownWallets.map((w) => (
+                    <option key={w.id} value={w.id}>{w.nama}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="date"
+                  value={tanggal}
+                  onChange={(e) => setTanggal(e.target.value)}
+                  className="px-3 py-2.5 rounded-2xl bg-[#131218] border border-[#2E2D38] text-xs font-bold text-white outline-none"
+                />
+                <input
+                  type="text"
+                  placeholder="Catatan singkat..."
+                  value={catatan}
+                  onChange={(e) => setCatatan(e.target.value)}
+                  className="px-3 py-2.5 rounded-2xl bg-[#131218] border border-[#2E2D38] text-xs text-white outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-3.5 rounded-full bg-[#B5F22B] hover:bg-[#a6e619] text-[#131218] text-sm font-black shadow-lg"
+              >
+                Simpan Transaksi
+              </button>
+            </form>
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
